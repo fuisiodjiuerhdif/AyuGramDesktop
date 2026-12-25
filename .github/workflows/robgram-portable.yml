@@ -1,0 +1,102 @@
+name: RobGram portable (Windows x64)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - name: Free disk space
+        shell: pwsh
+        run: |
+          Remove-Item "C:\Android\android-sdk","C:\Program Files\dotnet","C:\Miniconda","C:\msys64","C:\ghcup","C:\vcpkg","C:\selenium","C:\hostedtoolcache\windows\Java_*","C:\hostedtoolcache\windows\go","C:\hostedtoolcache\windows\Ruby" -Recurse -Force -ErrorAction SilentlyContinue
+          exit 0
+
+      - name: Prepare directories
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo SRC=%GITHUB_WORKSPACE%\TBuild\tdesktop>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          path: TBuild\tdesktop
+
+      - name: First set up
+        shell: bash
+        run: |
+          echo "SDK=$(grep 'SDK version' TBuild/tdesktop/docs/building-win.md | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')" >> $GITHUB_ENV
+          echo "CACHE_KEY=$(sha256sum TBuild/tdesktop/Telegram/build/prepare/prepare.py | awk '{print $1}')" >> $GITHUB_ENV
+          sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
+          git config --global user.email "build@robgram.invalid"
+          git config --global user.name "RobGram build"
+
+      - uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: "14.44"
+
+      - name: NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore libraries
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.TBUILD }}\ThirdParty
+            ${{ env.LibrariesPath }}
+          key: robgram-libs-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          restore-keys: robgram-libs-${{ env.CACHE_KEY }}-
+
+      - name: Libraries (slow the first time)
+        id: libs
+        timeout-minutes: 290
+        run: '%SRC%\Telegram\build\prepare\win.bat silent'
+
+      - name: Prune libraries
+        if: steps.libs.outcome == 'success'
+        shell: bash
+        run: bash "$SRC/Telegram/build/prune_libraries.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+
+      # saved even after a timeout, so that running the workflow again resumes
+      - name: Save libraries
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.TBUILD }}\ThirdParty
+            ${{ env.LibrariesPath }}
+          key: robgram-libs-${{ env.CACHE_KEY }}-${{ github.run_id }}
+
+      - name: Build RobGram
+        env:
+          API_ID: ${{ secrets.TDESKTOP_API_ID || '2040' }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH || 'b18441a1ff607e10a989891a5462e627' }}
+        run: |
+          cd %SRC%\Telegram
+          call configure.bat x64 -D TDESKTOP_API_ID=%API_ID% -D TDESKTOP_API_HASH=%API_HASH% -D CMAKE_CONFIGURATION_TYPES=Release -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
+          if errorlevel 1 exit /b 1
+          cmake --build ..\out --config Release --parallel
+
+      - name: Package portable folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force portable\RobGram\TelegramForcePortable | Out-Null
+          Copy-Item "$env:SRC\out\Release\RobGram.exe" portable\RobGram\
+          Set-Content portable\RobGram\TelegramForcePortable\LEGGIMI.txt "Qui RobGram salva account e impostazioni. Non condividere questa cartella."
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RobGram-portable-x64
+          path: portable

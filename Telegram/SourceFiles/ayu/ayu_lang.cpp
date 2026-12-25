@@ -208,6 +208,11 @@ void AyuLanguage::applyLanguageJson(const QJsonDocument &doc) {
 		auto val = json.value(brokenKey).toString().replace(
 			u"&amp;"_q,
 			u"&"_q);
+		if (!key.contains(u"ExteraChatsAlert"_q)
+			&& !key.contains(u"SupporterPopup"_q)
+			&& !key.contains(u"OfficialResourcePopup"_q)) {
+			val.replace(u"AyuGram"_q, u"RobGram"_q);
+		}
 
 		if (key.endsWith(u"_Android"_q)) {
 			continue;

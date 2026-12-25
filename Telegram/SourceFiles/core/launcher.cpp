@@ -269,9 +269,18 @@ bool CheckPortableVersionFolder() {
 		dataStream << quint64(cRealAlphaVersion()) << cAlphaPrivateKey();
 		return true;
 	}
+#ifdef Q_OS_WIN
+	// RobGram: always portable, all data stays next to the executable.
+	if (!QDir().mkpath(portable)) {
+		LOG(("FATAL: Could not create '%1'. Move RobGram to a writable folder."
+			).arg(portable));
+		return false;
+	}
+#else // Q_OS_WIN
 	if (!QDir(portable).exists()) {
 		return true;
 	}
+#endif // !Q_OS_WIN
 	cForceWorkingDir(portable);
 	if (!key.exists()) {
 		return true;
@@ -340,7 +349,7 @@ void Launcher::init() {
 	prepareSettings();
 	initQtMessageLogging();
 
-	QApplication::setApplicationName(u"AyuGramDesktop"_q);
+	QApplication::setApplicationName(u"RobGramDesktop"_q);
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 	// fallback session management is useless for tdesktop since it doesn't have
